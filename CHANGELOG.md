@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 sterling m overlay-fix-u1################################
+
+## Nozzle temperature follows the tool that's printing
+
+On printers with more than one tool (Snapmaker U1), Nozzle on the camera overlay, the printer page and quick view now shows the active tool's temperature and target instead of always the first tool's, which stayed cold while another tool printed. *Why:* the overlay showed 29° mid print.
+
+Lines changed:
+- `app/printers/moonraker.py` — 764–765 read the active extruder (`toolhead.extruder`)
+
+################################end of entry################################
+
 ################################2026-11-27 sterling m installer/review-fixes################################
 
 ## Safer backup and restore, and remote.sh applies its change

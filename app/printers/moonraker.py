@@ -45,9 +45,10 @@ SUBSCRIBE = {
 SENSOR_PREFIXES = ("temperature_sensor ", "temperature_fan ", "heater_generic ")
 FAN_PREFIXES = ("heater_fan ", "controller_fan ", "fan_generic ")
 EXTRA_HEATER = re.compile(r"extruder\d+")
-TEMP_ONLY_PREFIXES = ("tmc2240 ", "temperature_probe ")
+TEMP_ONLY_PREFIXES = ("tmc2240 ", "tmc5262 ", "temperature_probe ")
+ENV_PREFIXES = ("aht10 ", "bme280 ", "htu21d ", "sgp40 ", "sht3x ")
 TEMP_ONLY = {"z_thermal_adjust"}
-CHAMBER = re.compile(r"chamber|cavity|enclosure|case", re.I)
+CHAMBER = re.compile(r"chamber|cavity|enclosure| case$", re.I)
 OUTPUT_PREFIXES = ("output_pin ", "led ", "neopixel ", "dotstar ", "pca9533 ", "pca9632 ")
 FSENSOR_PREFIXES = ("filament_switch_sensor ", "filament_motion_sensor ")
 MMU_FIELDS = ["enabled", "num_gates", "gate", "tool", "unit", "filament", "filament_pos", "action", "has_bypass", "is_in_print",
@@ -122,6 +123,7 @@ class MoonrakerClient:
         self.webcams: list[dict] = []
         self._cam_woke = 0.0
         self.extras: list[str] = []
+        self.env: dict[str, str] = {}
         self.filament_diameter = 1.75
         self.nozzle_diameter = 0.4
         self.force_move = False
@@ -323,6 +325,10 @@ class MoonrakerClient:
                        or EXTRA_HEATER.fullmatch(n)]
         for n in self.extras:
             objects[n] = ["temperature"] if n.startswith(TEMP_ONLY_PREFIXES) or n in TEMP_ONLY else None
+        # humidity / pressure / gas of a temperature_sensor live in a second object named after its sensor chip
+        self.env = {n.split(" ", 1)[1]: n for n in names if n.startswith(ENV_PREFIXES)}
+        for n in self.env.values():
+            objects[n] = ["humidity", "pressure", "gas"]
         if "exclude_object" in names:
             objects["exclude_object"] = None
         if "printer_notices" in names:
@@ -713,8 +719,8 @@ class MoonrakerClient:
 
     def view(self) -> dict:
         s = self.status
-        chamber_obj = next((n for n in self.extras if n.startswith(SENSOR_PREFIXES) and CHAMBER.search(n)
-                            and isinstance(s.get(n), dict)), None)
+        chamber_obj = next((n for n in self.extras if n.startswith(("temperature_sensor ", "heater_generic ")) and "fan" not in n.lower()
+                            and CHAMBER.search(n) and isinstance(s.get(n), dict)), None)
         chamber = s.get(chamber_obj, {}) if chamber_obj else {}
         ps = s.get("print_stats", {})
         ds = s.get("display_status", {})
@@ -1117,7 +1123,7 @@ class MoonrakerClient:
                 return (1, 0, "")
             if obj == "fan" or obj.startswith(FAN_PREFIXES):
                 return (6, 0, obj)
-            if obj.startswith(("temperature_sensor ", "heater_generic ", "temperature_fan ")) and CHAMBER.search(obj):
+            if obj.startswith(("temperature_sensor ", "heater_generic ")) and "fan" not in obj.lower() and CHAMBER.search(obj):
                 return (2, 0, obj)
             if obj.startswith("heater_generic "):
                 return (3, 0, obj)
@@ -1130,9 +1136,16 @@ class MoonrakerClient:
             if not isinstance(st, dict) or ((obj.startswith(TEMP_ONLY_PREFIXES) or obj in TEMP_ONLY) and "temperature" not in st):
                 continue
             is_fan = obj == "fan" or obj.startswith(FAN_PREFIXES)
+            name = obj.split(" ", 1)[1] if " " in obj else ""
+            if not is_fan and name.startswith("_"):
+                continue
             kind = ("fan" if is_fan else "heater" if "target" in st and not obj.startswith("temperature_fan ")
                     else "sensor")
+            chip = self.env.get(name, "") if obj.startswith("temperature_sensor ") else ""
+            env = self.status.get(chip) or {}
             out.append({"id": obj, "name": label.get(obj) or _pretty(obj), "kind": kind,
                         "temp": st.get("temperature"), "target": st.get("target"),
-                        "power": st.get("power"), "speed": st.get("speed"), "rpm": st.get("rpm")})
+                        "power": st.get("power"), "speed": st.get("speed"), "rpm": st.get("rpm"),
+                        "humidity": env.get("humidity"), "pressure": env.get("pressure"), "gas": env.get("gas"),
+                        "gas_voc": chip.startswith("sgp40 ")})
         return out

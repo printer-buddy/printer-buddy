@@ -2,6 +2,28 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-29 sterling m thermals/fluidd-sensors################################
+
+## TMC5262 drivers, hidden `_` sensors, and humidity, pressure and gas
+
+The temperature list now also includes TMC5262 stepper drivers (named "X driver"… like the TMC2240), leaves out sensors whose name starts with `_` (Klipper's way of hiding an object; fans are unchanged), and gives a `temperature_sensor` its `humidity`, `pressure` and `gas` when its chip reports them (the `aht10`, `bme280`, `htu21d`, `sgp40` or `sht3x` object of the same name). `gas_voc` is true for an SGP40, whose gas reading is a VOC index. *Why:* Fluidd shows all of these and Printer Buddy didn't.
+
+Lines changed:
+- `app/printers/moonraker.py` — 48 TMC5262; 49 the sensor chips with extra readings; 126 the chip of each sensor; 328–331 find and subscribe to them; 1139–1141 leave out `_` sensors; 1144–1145, 1149–1150 humidity, pressure, gas and `gas_voc`
+
+################################end of entry################################
+
+################################2026-11-29 sterling m thermals/chamber-match################################
+
+## The chamber is never a fan or a Pi case
+
+A chamber sensor is now a `temperature_sensor` or `heater_generic` whose name has chamber, cavity or enclosure in it, or is just `case`, and has no "fan" in it. Fans are ruled out first: a `temperature_fan chamber_fan` sorts with the temperature fans, a `fan_generic enclosure_fan` with the fans, and neither fills `chamber` in the printer view, and `case` no longer matches names like `pi_case`. *Why:* a fan's own thermistor or a Raspberry Pi case sensor was taken as the chamber temperature.
+
+Lines changed:
+- `app/printers/moonraker.py` — 51 `case` only as the whole name; 722 the printer view's chamber skips fans; 1126 the Thermals order's chamber group skips fans
+
+################################end of entry################################
+
 ################################2026-11-29 intensivecarebear80 thermals/order-and-drivers################################
 
 ## Temperatures in a set order, driver and probe temperatures, and the chamber temperature in the printer view

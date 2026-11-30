@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-29 intensivecarebear80 thermals/order-and-drivers################################
+
+## Temperatures in a set order, driver and probe temperatures, and the chamber temperature in the printer view
+
+The temperature list is now ordered: the nozzles in number order (extruder, extruder1, extruder2…), the bed, chamber sensors (names with chamber, cavity, enclosure or case), other heaters, temperature fans, then every other sensor, then fans. It also includes stepper drivers that report a temperature (`tmc2240 …`, named "X driver", "Y driver"…, subscribed for `temperature` only), `temperature_probe …` and `z_thermal_adjust`. A TMC2240 reports its temperature as null while its motor is off; it stays in the list instead of being left out until the motors are enabled. "Mcu" in a sensor name shows as "MCU". The printer view now has `chamber` and `chamber_target`, from the first `temperature_sensor`, `temperature_fan` or `heater_generic` whose name says chamber, cavity, enclosure or case (on a Snapmaker U1, `temperature_sensor cavity`); both are `null` when the printer has no such sensor. *Why:* on a Snapmaker U1 the nozzles were split around the cavity sensor, and the XY driver temperatures were missing, even while the printer was idle.
+
+Lines changed:
+- `app/printers/moonraker.py` — 48–50 the extra temperature objects and the chamber pattern; 85–87 driver names; 89 MCU; 322–325 subscribe to them; 716–718 find the chamber sensor; 778–779 `chamber` and `chamber_target`; 1113–1127 order the list; 1129–1131 keep a driver whose temperature is null
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 mmu/u1-auto-refill################################
 
 ## Snapmaker U1: the MMU view reports Auto-Refill

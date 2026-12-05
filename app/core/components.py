@@ -39,6 +39,9 @@ PARTS = {
 }
 REQUIRED = ("ui", "notify", "timelapse")
 AI_KINDS = ("off", "lite", "basic", "heavy")
+DOCKER = os.getenv("PB_DOCKER") == "1"
+DOCKER_HOW = ("On Docker, run git pull, then docker compose -f docker/docker-compose.yml build --no-cache and "
+              "docker compose -f docker/docker-compose.yml up -d (PB_CHANNEL= and PB_AI= in front of the build pick those).")
 _cache: dict = {}
 
 
@@ -127,6 +130,8 @@ def _git(*args) -> str:
 
 
 def core() -> dict:
+    if DOCKER:   # no git clone to compare with; the update button explains how to rebuild
+        return {"installed": "Docker image", "latest": None, "version": None, "update": True}
     cur, want = _git("rev-parse", "--abbrev-ref", "HEAD"), updater.core_branch()
     remote = _cached(f"core:{want}", 600, lambda: (_git("ls-remote", "origin", f"refs/heads/{want}").split() or [""])[0][:7])
     have = _git("rev-parse", "--short=7", "HEAD")

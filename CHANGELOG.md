@@ -2,6 +2,25 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-12-05 sterling m DOCKER################################
+
+## The Docker image builds and runs, with a box ID, remote access and AI
+
+The image no longer copies a `ui` folder that isn't in the repository: it downloads the UI, notifications and timelapse parts while it builds, from the `stable` releases, or the nightly ones with `PB_CHANNEL=nightly`. It now includes `bambu-convert`, without which Printer Buddy didn't start. On start, `docker/entrypoint.sh` keeps `printer-buddy.env` in `/data`, writes the container's `PB_*` and `PORT` variables into it, and asks for a box ID if there is none; `PB_REMOTE=on` sets up the share-link tunnel and `off` removes it. If either fails, Printer Buddy starts anyway and tries again at the next start. `PB_AI=lite`, `basic` or `heavy` at build time installs the AI libraries, and the model is downloaded into `/data/ai` at start. `/api/components` works without `git`; updates and part changes from the web page answer with how to rebuild instead. *Why:* the image couldn't be built (#29), and a Docker box had no box ID, share links from outside, AI or updates page.
+
+Lines changed:
+- `docker/Dockerfile` — 3 install curl; 7–9 copy `bambu-convert`, `scripts/common.sh`, the example settings and the entrypoint instead of `ui`; 10–26 channel and AI settings, AI libraries and the parts; 32 start through the entrypoint
+- `docker/entrypoint.sh` — new, 1–35
+- `docker/docker-compose.yml` — 17–19 pass `PB_CHANNEL` and `PB_AI` to the build; 27 `PB_REMOTE`
+- `app/core/components.py` — 42–44 `DOCKER` and the rebuild message; 133–134 core's row on Docker
+- `app/core/updater.py` — 100–103 a missing `git` reads as no answer
+- `app/main.py` — 877–878 changes from the web page on Docker answer with the rebuild message
+- `app/ai/model_download.py` — 24–25 the model's repository on Docker
+- `README.md` — the Docker paragraph taken out after 31; it's in `docker/README.txt`
+- `docker/README.txt` — new, 1–23
+
+################################end of entry################################
+
 ################################2026-11-29 sterling m thermals/fluidd-sensors################################
 
 ## TMC5262 drivers, hidden `_` sensors, and humidity, pressure and gas

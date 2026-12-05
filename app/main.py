@@ -874,6 +874,8 @@ async def components_list(request: Request):
 
 async def components_action(request: Request):
     """POST {update: core|parts|ai} | {channel} | {part, tier} | {part, dev} | {ai: kind}. Settings changes re-fetch, then restart."""
+    if comp.DOCKER:
+        return JSONResponse({"ok": False, "output": comp.DOCKER_HOW, "restarting": False})
     # every change here restarts Printer Buddy (or the camera streamer), which would lose a timelapse being recorded
     busy = [v["name"] for v in manager.views() if v.get("state") in ("printing", "paused")]
     if busy:

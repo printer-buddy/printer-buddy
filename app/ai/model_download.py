@@ -21,6 +21,8 @@ def say(msg):
 
 
 def repo_and_token():
+    if os.getenv("PB_DOCKER") == "1":   # the image has no git clone to take the address from
+        return "printer-buddy/printer-buddy", None
     try:
         url = subprocess.run(["git", "-C", str(ROOT), "remote", "get-url", "origin"],
                              capture_output=True, text=True, timeout=10).stdout.strip()

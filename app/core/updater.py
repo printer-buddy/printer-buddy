@@ -97,7 +97,10 @@ def channel(name: str) -> str:
 
 
 def git(*args) -> str:
-    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True).stdout.strip()
+    try:
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True).stdout.strip()
+    except FileNotFoundError:   # no git, as in the Docker image
+        return ""
 
 
 def run(*cmd) -> bool:

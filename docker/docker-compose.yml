@@ -17,6 +17,8 @@ services:
       args:
         PB_CHANNEL: ${PB_CHANNEL:-stable}
         PB_AI: ${PB_AI:-off}
+        PB_NOTIFY: ${PB_NOTIFY:-basic}
+        PB_NIGHTLY: ${PB_NIGHTLY:-}
     # host networking so the LAN sweep and mDNS see your real network
     network_mode: host
     restart: unless-stopped

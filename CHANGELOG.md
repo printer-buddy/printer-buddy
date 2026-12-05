@@ -4,6 +4,20 @@ All changes to Printer Buddy, newest first.
 
 ################################2026-12-05 sterling m DOCKER################################
 
+## Docker can build with advanced notifications and nightly parts
+
+The Docker build takes `PB_NOTIFY=advanced` for the advanced notifications and `PB_NIGHTLY=ui,notify,timelapse` to take any of those parts from nightly. The rebuild message on the web page now fills in the box's current build choices and says that Printer Buddy itself comes from the checked-out branch. *Why:* advanced notifications and dev builds couldn't be picked on Docker, and running the old message as shown rebuilt with the defaults.
+
+Lines changed:
+- `docker/Dockerfile` — 14–18 the two build settings; 27 write them for the parts download
+- `docker/docker-compose.yml` — 20–21 pass them to the build
+- `app/core/components.py` — 43–46 the rebuild message
+- `docker/README.txt` — 12–14 the new build choices; 23 updating
+
+################################end of entry################################
+
+################################2026-12-05 sterling m DOCKER################################
+
 ## The Docker image builds and runs, with a box ID, remote access and AI
 
 The image no longer copies a `ui` folder that isn't in the repository: it downloads the UI, notifications and timelapse parts while it builds, from the `stable` releases, or the nightly ones with `PB_CHANNEL=nightly`. It now includes `bambu-convert`, without which Printer Buddy didn't start. On start, `docker/entrypoint.sh` keeps `printer-buddy.env` in `/data`, writes the container's `PB_*` and `PORT` variables into it, and asks for a box ID if there is none; `PB_REMOTE=on` sets up the share-link tunnel and `off` removes it. If either fails, Printer Buddy starts anyway and tries again at the next start. `PB_AI=lite`, `basic` or `heavy` at build time installs the AI libraries, and the model is downloaded into `/data/ai` at start. `/api/components` works without `git`; updates and part changes from the web page answer with how to rebuild instead. *Why:* the image couldn't be built (#29), and a Docker box had no box ID, share links from outside, AI or updates page.

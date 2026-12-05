@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -40,9 +41,9 @@ PARTS = {
 REQUIRED = ("ui", "notify", "timelapse")
 AI_KINDS = ("off", "lite", "basic", "heavy")
 DOCKER = os.getenv("PB_DOCKER") == "1"
-_BUILD = " ".join(f"{k}={os.getenv(k, '')}" for k in ("PB_CHANNEL", "PB_AI", "PB_NOTIFY", "PB_NIGHTLY"))
+_BUILD = " ".join(f"{k}={shlex.quote(os.getenv(k, ''))}" for k in ("PB_CHANNEL", "PB_AI", "PB_NOTIFY", "PB_NIGHTLY"))
 DOCKER_HOW = (f"On Docker, run git pull, then {_BUILD} docker compose -f docker/docker-compose.yml build --no-cache and "
-              "docker compose -f docker/docker-compose.yml up -d (those are this box's choices, change them to switch; "
+              "once no printer is printing or paused, docker compose -f docker/docker-compose.yml up -d (those are this box's choices, change them to switch; "
               "Printer Buddy itself comes from the branch you have checked out).")
 _cache: dict = {}
 

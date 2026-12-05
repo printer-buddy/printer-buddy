@@ -4,6 +4,17 @@ All changes to Printer Buddy, newest first.
 
 ################################2026-12-05 sterling m DOCKER################################
 
+## The Docker rebuild message quotes its values and says to wait for prints
+
+The build choices in the rebuild message are quoted for the shell, and the message says to run `up -d` once no printer is printing or paused. *Why:* a value with a space, such as `ui, notify`, broke the copied command, and `up -d` restarts Printer Buddy, which can end a timelapse being recorded.
+
+Lines changed:
+- `app/core/components.py` — 18 import `shlex`; 44 quote the values; 46 wait for prints
+
+################################end of entry################################
+
+################################2026-12-05 sterling m DOCKER################################
+
 ## Docker can build with advanced notifications and nightly parts
 
 The Docker build takes `PB_NOTIFY=advanced` for the advanced notifications and `PB_NIGHTLY=ui,notify,timelapse` to take any of those parts from nightly. The rebuild message on the web page now fills in the box's current build choices and says that Printer Buddy itself comes from the checked-out branch. *Why:* advanced notifications and dev builds couldn't be picked on Docker, and running the old message as shown rebuilt with the defaults.

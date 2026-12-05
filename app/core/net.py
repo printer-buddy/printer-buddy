@@ -132,19 +132,28 @@ class HTTPStream:
     def __init__(self, status: int, headers: dict[str, str], reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self.status, self.headers, self._r, self._w = status, headers, reader, writer
 
-    async def chunks(self, size: int = 65536):
+    async def chunks(self, size: int = 65536, limit: int | None = None):
+        """The body in pieces. With limit, a body (or a declared chunk) that would go past limit bytes raises ValueError
+        before it's read, so a peer can't make this hold more than limit bytes."""
         chunked = self.headers.get("transfer-encoding", "").lower() == "chunked"
+        left = limit
         while True:
             if chunked:
                 n = int((await self._r.readline()).split(b";")[0].strip() or b"0", 16)
                 if n == 0:
                     return
+                if left is not None and n > left:
+                    raise ValueError("too big")
                 data = await self._r.readexactly(n)
                 await self._r.readexactly(2)
             else:
-                data = await self._r.read(size)
+                data = await self._r.read(size if left is None else max(1, min(size, left + 1)))
                 if not data:
                     return
+                if left is not None and len(data) > left:
+                    raise ValueError("too big")
+            if left is not None:
+                left -= len(data)
             yield data
 
     def close(self):

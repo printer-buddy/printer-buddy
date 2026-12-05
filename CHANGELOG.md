@@ -2,6 +2,35 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-12-05 intensivecarebear80 themes/fluidd-import-review################################
+
+## Fluidd/Mainsail theme import: the review's edge cases
+
+Fixes what CodeRabbit found in the import (PR #24).
+
+- **Translating custom.css:**
+  - Braces and semicolons inside quoted strings (`content: "}"`, `"a;b"`), and commas inside `:not(…)`, no longer split rules or declarations.
+  - A selector that only rules `.v-btn` out (`:not(.v-btn)`) isn't taken for a button.
+  - `:focus` / `:focus-visible` button styles stay keyboard-focus styles instead of becoming hover styles.
+  - `url()`s under `/server/files/config/` are read from the config folder instead of being refused; `..` is still refused.
+  - A declaration's files are asked for all at once, so a dropped declaration never leaves a file to download, and one bad file no longer drops the rule's other declarations.
+  - `@keyframes` are kept only when a kept rule uses them. Ones used only by `::before`/`::after` overlays may move and size them; others may only change how things look, so an animation can't resize a panel.
+  - Every block that ends up producing nothing counts as dropped.
+- **Downloading:** a file from the printer must come back HTTP 200 with its whole `Content-Length`, within 60 seconds and under its size cap. The cap is checked before a declared chunk is read (`HTTPStream.chunks(limit=…)`), so the peer can't push memory past it.
+- **Reading the printer:** if Moonraker times out or refuses the theme folder or the UI settings, the import stops with 502. Only an answer that they don't exist counts as "nothing there".
+- **What's imported:** a colour only counts once it's valid. A folder with nothing usable (only a README, say) leaves the current theme alone (404). With the logo left out, custom.css can't bring the logo file back.
+- **Saving:** the new files go into a folder of their own and are swapped in only once all are written. The old folder is kept until the setting is saved, and put back if that fails, so a full disk or a failed save leaves the current theme as it was.
+- `app/core/fluidd_theme.py` (new in this PR) carries the header AGENTS.md gives for new files.
+
+*Why:* review of PR #24.
+
+Lines changed:
+- `app/core/fluidd_theme.py` — 3–5 header; 48–55 `_skip_string()`; 57, 60–63, 67–71 `_blocks()` skips quoted strings; 77–96 `_split()`; 124–125, 132, 134–135 `:not(.v-btn)`, focus stays focus; 160, 169 `_decls()` splits outside strings, keyframe kinds; 180–181, 184–198 `resolve()` with the `/server/files/config/` prefix; 201–203, 206–207, 209–222 `urls()` all-or-nothing, `animations()`; 228–231, 238, 248, 252, 255–283 keyframes after the rules, selectors split outside brackets, dropped counted
+- `app/core/net.py` — 135–137, 139, 145–146, 150, 153–156 `HTTPStream.chunks(limit=…)`
+- `app/main.py` — 645–647, 649–658, 660–680 `PRINTER_FILE_DEADLINE`, `_printer_file()` checks status, length, size and time, `_missing()`; 684–685, 698–702, 705, 707–717, 719, 721–725, 727–729, 733–734, 738, 740–742 the import stops on read failures, validates the colour, keeps the logo out, picks files all-or-nothing; 759–760, 763–772 nothing usable leaves the theme, saving through a new folder; 776–821 `THEME_NEW`, `THEME_OLD`, `_rmtree()`, `_replace_theme_dir()`, `_restore_theme_dir()`, `_drop_old_theme_dir()`
+
+################################end of entry################################
+
 ################################2026-11-29 sterling m thermals/fluidd-sensors################################
 
 ## TMC5262 drivers, hidden `_` sensors, and humidity, pressure and gas
@@ -43,6 +72,37 @@ On a Snapmaker U1 (AFC Lite), the MMU view now includes `refill`: `on` is the fi
 
 Lines changed:
 - `app/printers/moonraker.py` — 895–903 build the AFC view, then add `refill` when `print_task_config` has `auto_replenish_filament`
+################################2026-11-28 intensivecarebear80 themes/fluidd-import-logo################################
+
+## The Fluidd/Mainsail import can leave the logo out
+
+`POST /api/printers/{id}/theme/import` takes `"logo": false` to import a theme without its logo picture (it defaults to `true`, as before). *Why:* the logo in a printer's theme folder is often Fluidd's or the printer maker's, not one that belongs next to Printer Buddy's name.
+
+Lines changed:
+- `app/main.py` — 666–667 read `logo` from the request; 701–702 skip the logo picture when it's `false`
+
+################################end of entry################################
+
+################################2026-11-28 intensivecarebear80 themes/fluidd-import-labels################################
+
+## Imported Fluidd button styles leave the Thermals sensor names alone
+
+The Fluidd/Mainsail theme import no longer applies button styles to the sensor names in Thermals (`.pb-tname`), which are buttons that look like labels. *Why:* an imported neon button style turned every sensor name into a button-shaped pill. Re-import the theme to pick this up.
+
+Lines changed:
+- `app/core/fluidd_theme.py` — 30–32 `BUTTON` leaves out `.pb-tname`
+
+################################end of entry################################
+
+################################2026-11-28 intensivecarebear80 themes/fluidd-import################################
+
+## Import a Fluidd or Mainsail theme from a printer
+
+`POST /api/printers/{id}/theme/import` with `{"source": "fluidd"}` (or `"mainsail"`) reads that printer's theme folder through Moonraker (`config/.fluidd-theme` or `config/.theme`) and its saved UI settings, and turns them into this box's theme: the primary colour becomes the accent, dark or light becomes the mode, the background, logo and sidebar pictures are copied, and `custom.css` is translated by the new `app/core/fluidd_theme.py`. Fluidd and Mainsail are Vuetify apps, so their CSS styles Vuetify classes; the translator maps each rule's selector to the matching Printer Buddy part (`html`/`body` and their `::before`/`::after` overlays, panels, panel title strips, panel titles, the top bar, the side rail and its buttons, ordinary buttons with their hover, pressed and disabled looks), keeps only look properties (backgrounds, blur, borders, shadows, colours, opacity, fonts, transitions, animations; position and size only on overlays), keeps `@keyframes`, `@font-face` and `:root` variables, and drops everything else. Every `url()` must be a picture or font in the printer's config folder; those files are copied, and the result goes through the same `theme.css` checks as a theme from the list. The response says how many rules of each kind were kept and how many were left out. *Why:* the per-printer copy only took backgrounds and blur, and was removed; a translated import lets anyone reuse the Fluidd theme they already have.
+
+Lines changed:
+- `app/core/fluidd_theme.py` — new: the custom.css translator
+- `app/main.py` — 638–728 `FLUIDD_SOURCES`, `_printer_file()` and `printer_theme_import()`; 1980 the route
 
 ################################end of entry################################
 

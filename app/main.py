@@ -1393,6 +1393,76 @@ async def share_status(request: Request):
 PLATE_DIR = Path(os.path.dirname(os.path.abspath(os.getenv("DB_PATH", "data/monitor.db")))) / "plates"
 
 
+async def preheat(request: Request):
+    """GET: the saved preheat command and target. POST {target, command, file?}: run the command, wait for the chamber,
+    then start file if given. DELETE: stop waiting (a command already running on the printer carries on)."""
+    pid = _pid(request)
+    if pid is None:
+        return err("no such printer", 404)
+    if request.method == "GET":
+        return JSONResponse(manager.preheat_settings(pid))
+    if request.method == "DELETE":
+        manager.cancel_preheat(pid)
+        return JSONResponse({"ok": True})
+    b = await body(request)
+    target, command, file = b.get("target"), str(b.get("command") or "").strip(), b.get("file") or None
+    if not isinstance(target, (int, float)) or not 20 <= target <= 120:
+        return err("target must be a chamber temperature between 20 and 120 °C")
+    if not command or len(command) > 300 or "\n" in command:
+        return err("command must be one line of G-code, such as CHAMBER_HEAT or CHAMBER_HEAT TARGET={target}")
+    if file is not None and (not isinstance(file, str) or len(file) > 1024):
+        return err("bad file")
+    try:
+        manager.start_preheat(pid, float(target), command, file)
+    except ValueError as e:
+        return err(str(e), 409)
+    return JSONResponse({"ok": True})
+
+
+async def temp_alerts(request: Request):
+    """GET: this printer's temperature alert rules and the sensors it has. PUT {rules: [{sensor, above, below, printing}]}."""
+    pid = _pid(request)
+    if pid is None:
+        return err("no such printer", 404)
+    c = manager.clients[pid]
+    sensors = [x for x in dict.fromkeys(["extruder", "heater_bed", *c.extras]) if isinstance(c.status.get(x), dict)
+               and ("temperature" in c.status[x] or x.startswith(("tmc", "temperature_")))]
+    if request.method == "PUT":
+        b = await body(request)
+        rules = b.get("rules")
+        if not isinstance(rules, list) or len(rules) > 20:
+            return err("rules must be a list of up to 20")
+        out = []
+        for r in rules:
+            if not isinstance(r, dict) or r.get("sensor") not in sensors:
+                return err(f"unknown sensor: {r.get('sensor') if isinstance(r, dict) else r}")
+            lim = {}
+            for k in ("above", "below"):
+                v = r.get(k)
+                if v in (None, ""):
+                    continue
+                if not isinstance(v, (int, float)) or not -40 <= v <= 500:
+                    return err(f"{k} must be a temperature between -40 and 500")
+                lim[k] = float(v)
+            if not lim:
+                return err("each rule needs an above or a below limit")
+            out.append({"sensor": r["sensor"], **lim, "printing": bool(r.get("printing"))})
+        manager.set_temp_rules(pid, out)
+    from .printers.moonraker import _pretty
+    return JSONResponse({"rules": manager.temp_rules(pid) if request.method == "GET" else out,
+                         "sensors": [{"id": x, "name": _pretty(x)} for x in sensors]})
+
+
+async def toolchanges(request: Request):
+    """GET: tool-change stats of this printer's recent prints, newest first, and the print running now."""
+    pid = _pid(request)
+    if pid is None:
+        return err("no such printer", 404)
+    c = manager.clients[pid]
+    now = c.toolchanges.summary(c.filament_diameter) if c.toolchanges.active and c.toolchanges.changes else None
+    return JSONResponse({"current": now, "prints": manager.toolchange_stats(pid)})
+
+
 async def plate(request: Request):
     """The printer's empty-bed camera picture: GET it, PUT takes a new one now, DELETE clears it."""
     pid = _pid(request)
@@ -2067,6 +2137,9 @@ _app = Starlette(routes=[
     Route("/api/printers/{pid:int}", delete_printer, methods=["DELETE"]),
     Route("/api/printers/{pid:int}/snapshot", snapshot),
     Route("/api/printers/{pid:int}/plate", plate, methods=["GET", "PUT", "DELETE"]),
+    Route("/api/printers/{pid:int}/toolchanges", toolchanges),
+    Route("/api/printers/{pid:int}/preheat", preheat, methods=["GET", "POST", "DELETE"]),
+    Route("/api/printers/{pid:int}/temp-alerts", temp_alerts, methods=["PUT", "GET"]),
     Route("/api/printers/{pid:int}/stream", live_stream),
     Route("/api/printers/{pid:int}/webrtc", webrtc_signal, methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"]),
     Route("/api/printers/{pid:int}/webrtc/{rest:path}", webrtc_signal, methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"]),

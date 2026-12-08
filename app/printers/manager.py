@@ -15,8 +15,9 @@ import asyncio
 import json
 import logging
 import os
+import time
 
-from .moonraker import MoonrakerClient
+from .moonraker import MoonrakerClient, _pretty as pretty_sensor
 from ..ai.detector import draw_box
 from ..core.net import http_get
 from ..core.notify import Notifier
@@ -34,6 +35,19 @@ def _event_for(prev: str | None, new: str | None) -> str | None:
     return {"paused": "paused", "complete": "finished", "error": "failed", "cancelled": "cancelled"}.get(new)
 
 
+PREHEAT_MAX = 4 * 3600   # longest a chamber preheat may take
+TEMP_ALERT_GAP = 2.0   # °C back inside a limit before the same alert can fire again
+
+
+def toolchange_text(tc: dict) -> str:
+    """"8 tool changes · 4m 12s · ≈3.1 g purge" for a tool-change summary."""
+    secs = int(tc.get("secs") or 0)
+    bits = [f"{tc['count']} tool change{'s' if tc['count'] != 1 else ''}", f"{secs // 60}m {secs % 60}s" if secs >= 60 else f"{secs}s"]
+    if tc.get("purge_g"):
+        bits.append(f"≈{tc['purge_g']} g purge")
+    return " · ".join(bits)
+
+
 class Manager:
     def __init__(self, store: Store, notifier: Notifier):
         self.store = store
@@ -43,6 +57,10 @@ class Manager:
         self._last: dict[int, dict] = {}
         self._offline_timers: dict[int, asyncio.Task] = {}
         self._milestone: dict[int, int] = {}
+        self._temp_rules: dict = {}
+        self._preheat: dict[int, dict] = {}
+        self._temp_rules_at = 0.0
+        self._temp_fired: dict[tuple, float] = {}
         self.timelapse = None
         self.ai = None
         self.collect = None
@@ -71,6 +89,7 @@ class Manager:
         else:
             c = MoonrakerClient(row["id"], row["host"], row["port"], row["api_key"], self._on_change)
         c.on_gcode = self._on_gcode
+        c.on_toolchanges = self._on_toolchanges
         self.clients[row["id"]] = c
         c.start()
 
@@ -153,6 +172,7 @@ class Manager:
             "has_api_key": bool(row["api_key"]), "group": row.get("grp"), "position": row.get("position"),
             "cam_settings": self._cam_settings(row), "notify": row.get("notify") != 0,
             "recording": self.timelapse.recording(pid) if self.timelapse else None,
+            "preheat": {k: v for k, v in self._preheat[pid].items() if k != "task"} if pid in self._preheat else None,
             "ai": self.ai.status(pid) if self.ai else None,
             **self.clients[pid].view(),
         }
@@ -169,6 +189,7 @@ class Manager:
         self._last[pid] = v
         if prev:
             self._detect(pid, prev, v)
+        self._check_temps(client, v)
         self._broadcast("printer", v)
 
     def _detect(self, pid: int, prev: dict, v: dict):
@@ -294,6 +315,137 @@ class Manager:
                 log.info("AI: couldn't draw the box for printer %s: %s", pid, e)
         await self.notifier.send(title, " · ".join(parts), image)
 
+    # ---- chamber preheat: run the printer's own heat-up command, wait for the chamber, then optionally start a print ----
+    def preheat_settings(self, pid: int) -> dict:
+        p = (self.store.settings().get("preheat") or {}).get(str(pid)) or {}
+        return {"command": p.get("command") or "CHAMBER_HEAT", "target": p.get("target") or 50}
+
+    def start_preheat(self, pid: int, target: float, command: str, file: str | None = None):
+        c = self.clients[pid]
+        cur = self._preheat.get(pid)
+        if cur and cur["phase"] in ("heating", "finishing"):
+            raise ValueError("already preheating")
+        temp = self.view(pid).get("chamber")
+        if temp is None:
+            raise ValueError("this printer has no chamber sensor")
+        allp = self.store.settings().get("preheat") or {}
+        allp[str(pid)] = {"command": command, "target": target}
+        self.store.save_settings({"preheat": allp})
+        st = {"target": target, "command": command.replace("{target}", f"{target:g}"), "file": file, "since": time.time(),
+              "start": temp, "phase": "heating", "error": None}
+        self._preheat[pid] = st
+        st["task"] = asyncio.get_running_loop().create_task(self._run_preheat(pid, c, st))
+        self._broadcast("printer", self.view(pid))
+
+    def cancel_preheat(self, pid: int):
+        st = self._preheat.get(pid)
+        if st and st["phase"] in ("heating", "finishing"):
+            st["phase"] = "cancelled"
+            st["task"].cancel()
+        self._preheat.pop(pid, None)
+        if pid in self.rows:
+            self._broadcast("printer", self.view(pid))
+
+    async def _run_preheat(self, pid: int, c: MoonrakerClient, st: dict):
+        # the command may itself wait for the chamber (TEMPERATURE_WAIT), so it gets up to PREHEAT_MAX to finish
+        macro = asyncio.get_running_loop().create_task(c._call("printer.gcode.script", {"script": st["command"]}, timeout=PREHEAT_MAX))
+        try:
+            while True:
+                await asyncio.sleep(2)
+                if macro.done() and macro.exception():
+                    raise RuntimeError(f"{st['command'].split()[0]} failed: {macro.exception()}")
+                t = self.view(pid).get("chamber") if pid in self.rows else None
+                reached = t is not None and t >= st["target"] - 0.5
+                st["phase"] = "finishing" if reached and not macro.done() else "heating"
+                if reached and macro.done():
+                    break
+                if time.time() - st["since"] > PREHEAT_MAX:
+                    raise RuntimeError("the chamber didn't reach its target within 4 hours")
+                if pid in self.rows:
+                    self._broadcast("printer", self.view(pid))
+            st["phase"] = "ready"
+            row = self.rows.get(pid) or {}
+            self._broadcast("event", {"id": pid, "event": "preheat_ready", "name": row.get("name"), "target": st["target"]})
+            if st["file"]:
+                await c.start_print(st["file"])
+                st["phase"] = "printing"
+        except asyncio.CancelledError:
+            macro.cancel()
+            raise
+        except Exception as e:
+            st["phase"], st["error"] = "failed", str(e)
+            log.warning("preheat on printer %s: %s", pid, e)
+        if pid in self.rows:
+            self._broadcast("printer", self.view(pid))
+
+    # ---- temperature alerts: per-printer rules {sensor, above, below, printing}, stored in settings "temp_alerts" ----
+    def temp_rules(self, pid: int) -> list[dict]:
+        now = time.monotonic()
+        if now - self._temp_rules_at > 5:     # status updates come several times a second; read the settings at most every 5 s
+            self._temp_rules = self.store.settings().get("temp_alerts") or {}
+            self._temp_rules_at = now
+        return [r for r in self._temp_rules.get(str(pid), []) if isinstance(r, dict)]
+
+    def set_temp_rules(self, pid: int, rules: list[dict]):
+        allr = self.store.settings().get("temp_alerts") or {}
+        allr[str(pid)] = rules
+        self.store.save_settings({"temp_alerts": allr})
+        self._temp_rules_at = 0.0
+        for k in [k for k in self._temp_fired if k[0] == pid]:
+            self._temp_fired.pop(k, None)
+
+    def _check_temps(self, client: MoonrakerClient, v: dict):
+        rules = self.temp_rules(client.id)
+        if not rules or v.get("connection") != "online":
+            return
+        busy = v["state"] in ("printing", "paused")
+        for r in rules:
+            st = client.status.get(r.get("sensor"))
+            t = st.get("temperature") if isinstance(st, dict) else None
+            if not isinstance(t, (int, float)):
+                continue
+            for kind in ("above", "below"):
+                lim = r.get(kind)
+                key = (client.id, r["sensor"], kind)
+                if not isinstance(lim, (int, float)) or (r.get("printing") and not busy):
+                    self._temp_fired.pop(key, None)
+                    continue
+                # a "below" limit only counts once a print has run 10 minutes (the chamber may still be warming up)
+                if kind == "below" and r.get("printing") and (v.get("print_duration") or 0) < 600:
+                    continue
+                bad = t > lim if kind == "above" else t < lim
+                back = t <= lim - TEMP_ALERT_GAP if kind == "above" else t >= lim + TEMP_ALERT_GAP
+                if bad and key not in self._temp_fired:
+                    self._temp_fired[key] = time.time()
+                    asyncio.get_running_loop().create_task(self._temp_alert(client.id, r["sensor"], t, lim, kind, v))
+                elif back:
+                    self._temp_fired.pop(key, None)
+
+    async def _temp_alert(self, pid: int, sensor: str, t: float, lim: float, kind: str, v: dict):
+        row = self.rows.get(pid)
+        if not row:
+            return
+        label = pretty_sensor(sensor)
+        self._broadcast("event", {"id": pid, "event": "temp_alert", "name": row["name"], "sensor": label,
+                                  "temp": round(t, 1), "limit": lim, "kind": kind})
+        if row.get("notify") == 0 or not self.notifier.enabled:
+            return
+        title = f"{row['name']}: {label} at {t:.0f}°C ({'over' if kind == 'above' else 'under'} {lim:g}°C)"
+        parts = [f"printing {v.get('filename')} · {v['progress'] * 100:.0f}% done" if v["state"] in ("printing", "paused") else "not printing"]
+        await self.notifier.send(title, " · ".join(parts), await self.snapshot(pid))
+
+    def _on_toolchanges(self, client: MoonrakerClient, summary: dict):
+        """Keep each print's tool-change summary (the last 30 per printer) for the history and the finish notification."""
+        if client.id not in self.rows:
+            return
+        allstats = self.store.settings().get("toolchange_stats") or {}
+        mine = [summary] + [x for x in allstats.get(str(client.id), []) if isinstance(x, dict)]
+        allstats[str(client.id)] = mine[:30]
+        self.store.save_settings({"toolchange_stats": allstats})
+
+    def toolchange_stats(self, pid: int) -> list[dict]:
+        return (self.store.settings().get("toolchange_stats") or {}).get(str(pid), [])
+
     def _on_gcode(self, client: MoonrakerClient, line: str):
         if client.id in self.rows:
             self._broadcast("gcode", {"id": client.id, "line": line})
@@ -318,6 +470,11 @@ class Manager:
             if event == "finished" and v.get("print_duration"):
                 m = int(v["print_duration"] // 60)
                 parts.append(f"took {m // 60}h {m % 60}m" if m >= 60 else f"took {m}m")
+            if event in ("finished", "failed", "cancelled"):
+                c = self.clients.get(pid)
+                tc = c.toolchanges.last if c else None
+                if tc and tc.get("count") and time.time() - tc.get("ended", 0) < 120:
+                    parts.append(toolchange_text(tc))
         image = await self.snapshot(pid) if event != "offline" else None
         await self.notifier.send(title, " · ".join(parts), image)
 

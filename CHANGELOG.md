@@ -2,6 +2,21 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-12-01 intensivecarebear80 print/toolchanges-alerts-preheat################################
+
+## Tool-change stats, temperature alerts and chamber preheat
+
+- **Tool-change stats** (multi-nozzle printers such as the Snapmaker U1): measured live from Moonraker's status. A change starts when `toolhead.extruder` switches and ends when the head is moving and extruding again; the filament pushed through in between counts as purge (grams at 1.24 g/cm³). Approximate, from status updates a few times a second. The printer view has `toolchanges` (count, seconds, purge grams) during a print; each finished print's summary (count, per tool, total/average/longest time, purge) is kept, the last 30 per printer, at `GET /api/printers/{id}/toolchanges`, and the finish/fail/cancel notification gains a line like "8 tool changes · 4m 12s · ≈3.1 g purge".
+- **Temperature alerts**: per-printer rules `{sensor, above, below, printing}` (`GET`/`PUT /api/printers/{id}/temp-alerts`, up to 20, sensors the printer has, −40 to 500 °C). An alert fires once per crossing and can fire again after the reading is 2 °C back inside; a "below" limit on "only while printing" waits until the print has run 10 minutes. Sent through the configured notifications with a camera snapshot, and as a `temp_alert` event for the page.
+- **Chamber preheat**: `POST /api/printers/{id}/preheat {target, command, file?}` sends the printer's own heat-up command (default `CHAMBER_HEAT`; `{target}` is replaced by the target) in the background, waits until the chamber sensor reaches the target and the command has finished (up to 4 hours), sends a `preheat_ready` event, then starts `file` if given. `DELETE` stops waiting (a command already running on the printer carries on); `GET` returns the saved command and target. Its state is in the printer view as `preheat`.
+
+*Why:* to catch hot stepper drivers or a cooling chamber before they ruin a print, start enclosure prints only once the chamber is warm, and tune tool-change purges.
+
+Lines changed:
+- `app/printers/toolchanges.py` — new: the tool-change tracker
+- `app/printers/moonraker.py` — 25 import it; 116–118 a tracker per printer and `on_toolchanges`; 282–287 feed it each status update; 794–795 `toolchanges` in the view
+- `app/printers/manager.py` — 18, 20 imports; 38–50 `PREHEAT_MAX`, `TEMP_ALERT_GAP`, `toolchange_text()`; 60–63 alert and preheat state; 92 hook up the tracker; 175 `preheat` in the view; 192 check the alert rules on each update; 318–448 preheat, temperature alerts and keeping tool-change summaries; 473–477 tool changes in the finish notification
+- `app/main.py` — 1396–1465 `preheat()`, `temp_alerts()`, `toolchanges()`; 2140–2142 their routes
 ################################2026-12-05 intensivecarebear80 themes/fluidd-import-review-2################################
 
 ## Fluidd/Mainsail theme import: the second review

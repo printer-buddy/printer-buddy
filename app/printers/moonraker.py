@@ -22,6 +22,7 @@ from typing import Callable
 
 import uuid
 
+from .toolchanges import ToolChanges
 from ..core.net import HandshakeError, WebSocket, get_json, http_get, http_post, http_post_stream, http_stream
 
 log = logging.getLogger(__name__)
@@ -112,6 +113,9 @@ class MoonrakerClient:
         self.id, self.host, self.port, self.api_key = printer_id, host, port, api_key
         self._on_change = on_change
         self.on_gcode: Callable[["MoonrakerClient", str], None] | None = None
+        # called with this client and a print's tool-change summary when a print ends (see toolchanges.py)
+        self.on_toolchanges: Callable[["MoonrakerClient", dict], None] | None = None
+        self.toolchanges = ToolChanges()
         self.connection = "connecting"
         self.error: str | None = None
         self.klippy_state: str | None = None
@@ -275,6 +279,12 @@ class MoonrakerClient:
     def _notification(self, method: str | None, params: list):
         if method == "notify_status_update" and params and isinstance(params[0], dict):
             _merge(self.status, params[0])
+            done = self.toolchanges.tick(self.status, self.filament_diameter)
+            if done and done["count"] and self.on_toolchanges:
+                try:
+                    self.on_toolchanges(self, done)
+                except Exception:
+                    log.exception("on_toolchanges handler failed")
             self._changed()
         elif method == "notify_klippy_ready":
             self._set(klippy_state="ready", klippy_message=None)
@@ -781,6 +791,8 @@ class MoonrakerClient:
             "nozzle_target": s.get(s.get("toolhead", {}).get("extruder") or "extruder", {}).get("target"),
             "bed": s.get("heater_bed", {}).get("temperature"),
             "bed_target": s.get("heater_bed", {}).get("target"),
+            "toolchanges": ({k: v for k, v in self.toolchanges.summary(self.filament_diameter).items() if k in ("count", "secs", "purge_g")}
+                            if self.toolchanges.active and self.toolchanges.changes else None),
             "chamber": chamber.get("temperature"),
             "chamber_target": chamber.get("target"),
             "has_webcam": self.native_camera is not None or bool(self._snap_cams()),
